@@ -2,12 +2,41 @@
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Brand: a cold-chain blue. 500 is also the chart's series color. */
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-500: #257de0;
+  --color-brand-600: #1f6cc4;
+  --color-brand-700: #1a5aa3;
+  --color-brand-900: #0f2f57;
 }
 
 html {
   color-scheme: light;
+  background: #f5f7fa;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+  @apply text-slate-900 antialiased;
+  background: #f5f7fa;
 }
+
+/* Thin, quiet scrollbars inside scroll panels */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-sheet-up { animation: sheet-up 200ms ease-out; }
+.animate-fade-in { animation: fade-in 150ms ease-out; }
