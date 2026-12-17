@@ -304,10 +304,8 @@ docs/screenshots/          images used in this README
 ## ⚠️ Limitations and what we'd improve next
 
 **Current limitations**
-- Logins are hardcoded for the demo. There's no real authentication, so the database is open to the app's public key.
 - The free Groq plan allows about 5 AI calls per minute. Growth summaries are saved, so the AI only runs when reviews change.
 
 **With more time we would add**
-- **Real login** with Supabase Auth, and database rules so each employee can read only their own reviews.
 - **Team insights for the manager:** who is trending down, and whose feedback has been thin.
 - **Automatic tests for the AI prompt,** so changing the prompt or model doesn't make results worse.
