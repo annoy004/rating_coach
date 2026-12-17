@@ -85,7 +85,7 @@ Y were improved before sending".
 **Setup:** add one free key to `.env.local` (and to Vercel's environment variables when deploying):
 
 ```
-GROQ_API_KEY=...      # https://console.groq.com/keys  (default model llama-3.3-70b-versatile)
+GROQ_API_KEY=...      # https://console.groq.com/keys  (default model openai/gpt-oss-120b)
 # or
 GEMINI_API_KEY=...    # https://aistudio.google.com/apikey  (default model gemini-2.5-flash)
 AI_MODEL=             # optional override
