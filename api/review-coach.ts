@@ -3,14 +3,24 @@
 // The manager's draft review (three 1–5 scores + comment) and the employee's recent reviews go to a free
 // LLM, which checks the *feedback quality*: does the comment match the scores, is it specific and
 // actionable, does it follow up on issues raised before? It never changes or suggests scores.
-//
-// Provider is picked from env (server-side only, never VITE_-prefixed):
-//   GROQ_API_KEY    → Groq (OpenAI-compatible), default model openai/gpt-oss-120b
-//   GEMINI_API_KEY  → Google Gemini, default model gemini-2.5-flash
-//   AI_MODEL        → optional model override
+// Provider selection, retries and error handling live in ./_llm.ts.
 
-type Dim = 'output_quality' | 'attendance' | 'teamwork'
-type Scores = Record<Dim, number>
+import {
+  DIMS,
+  aiError,
+  clip,
+  complete,
+  extractJson,
+  formatMonth,
+  isMonth,
+  isScore,
+  json,
+  provider,
+  readJson,
+  scoreLine,
+  type Provider,
+  type Scores,
+} from './_llm.js'
 
 interface PastReview extends Scores {
   review_month: string
@@ -43,106 +53,6 @@ export interface CoachResult {
 }
 
 const CHECK_TYPES: CheckType[] = ['consistency', 'specificity', 'actionability', 'follow_up', 'tone']
-const DIMS: Dim[] = ['output_quality', 'attendance', 'teamwork']
-const DIM_LABEL: Record<Dim, string> = {
-  output_quality: 'Output Quality',
-  attendance: 'Attendance',
-  teamwork: 'Teamwork',
-}
-const SCALE = ['', 'Poor', 'Below expectations', 'Meets expectations', 'Exceeds', 'Outstanding']
-
-// ------------------------------------------------------------------ provider
-
-interface Provider {
-  name: 'groq' | 'gemini'
-  model: string
-  key: string
-}
-
-function provider(): Provider | null {
-  const env = process.env
-  if (env.GROQ_API_KEY) return { name: 'groq', key: env.GROQ_API_KEY, model: env.AI_MODEL || 'openai/gpt-oss-120b' }
-  if (env.GEMINI_API_KEY) return { name: 'gemini', key: env.GEMINI_API_KEY, model: env.AI_MODEL || 'gemini-2.5-flash' }
-  return null
-}
-
-/** Thrown for provider failures; `message` is safe to show the manager, `detail` goes to the server log. */
-class ProviderError extends Error {
-  detail: string
-  constructor(message: string, detail: string) {
-    super(message)
-    this.detail = detail
-  }
-}
-
-/**
- * POST to the provider. Free tiers have per-minute limits (Groq: 8,000 tokens/min ≈ 5 checks), so on a
- * 429 wait for the time the provider asks for (up to 8 s) and try once more.
- */
-async function post(url: string, headers: Record<string, string>, body: unknown, label: string): Promise<Response> {
-  const deadline = Date.now() + 25_000
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, {
-      method: 'POST',
-      signal: AbortSignal.timeout(Math.max(1_000, deadline - Date.now())),
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    if (res.ok) return res
-    const text = (await res.text()).slice(0, 500)
-    if (res.status === 429) {
-      const wait =
-        Number(res.headers.get('retry-after')) || Number(text.match(/try again in ([\d.]+)s/i)?.[1]) || 3
-      if (attempt === 0 && wait <= 8 && Date.now() + wait * 1000 < deadline) {
-        await new Promise((r) => setTimeout(r, wait * 1000 + 250))
-        continue
-      }
-      throw new ProviderError('The free AI plan’s per-minute limit was reached. Try again in a few seconds.', `${label} 429: ${text}`)
-    }
-    if (res.status === 401 || res.status === 403)
-      throw new ProviderError('The AI key was rejected. Check GROQ_API_KEY / GEMINI_API_KEY.', `${label} ${res.status}: ${text}`)
-    if (res.status === 404 || /model/i.test(text))
-      throw new ProviderError('The AI model is unavailable. Set AI_MODEL to a model your key can use.', `${label} ${res.status}: ${text}`)
-    throw new ProviderError(`The AI service returned an error (${res.status}).`, `${label} ${res.status}: ${text}`)
-  }
-}
-
-async function complete(p: Provider, system: string, user: string): Promise<string> {
-  if (p.name === 'groq') {
-    const res = await post(
-      'https://api.groq.com/openai/v1/chat/completions',
-      { Authorization: `Bearer ${p.key}` },
-      {
-        model: p.model,
-        temperature: 0.2,
-        response_format: { type: 'json_object' },
-        // gpt-oss models think before answering. "medium" is noticeably more reliable at reading the
-        // review history than "low" and still answers in a couple of seconds on Groq.
-        ...(p.model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'medium' } : {}),
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-      },
-      'Groq',
-    )
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-    return data.choices?.[0]?.message?.content ?? ''
-  }
-
-  const res = await post(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(p.model)}:generateContent`,
-    { 'x-goog-api-key': p.key },
-    {
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: 'user', parts: [{ text: user }] }],
-      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
-    },
-    'Gemini',
-  )
-  const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
-  return data.candidates?.[0]?.content?.parts?.map((x) => x.text ?? '').join('') ?? ''
-}
 
 // ------------------------------------------------------------------ prompt
 
@@ -174,15 +84,6 @@ If every check passes, "suggested_comment" is null.
 Respond with JSON only, in exactly this shape:
 {"summary": string, "checks": [{"type": "consistency"|"specificity"|"actionability"|"follow_up"|"tone", "status": "pass"|"warn", "message": string}], "suggested_comment": string | null}`
 
-function formatMonth(m: string) {
-  const [y, mo] = m.split('-').map(Number)
-  return new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-}
-
-function scoreLine(s: Scores) {
-  return DIMS.map((d) => `${DIM_LABEL[d]} ${s[d]}/5 (${SCALE[s[d]]})`).join(', ')
-}
-
 function userPrompt(r: CoachRequest) {
   const history = r.history.length
     ? r.history.map((h) => `- ${formatMonth(h.review_month)}: ${scoreLine(h)}. Comment: "${h.comment}"`).join('\n')
@@ -199,10 +100,6 @@ ${history}`
 }
 
 // ------------------------------------------------------------------ validation
-
-const clip = (s: unknown, n: number) => (typeof s === 'string' ? s.slice(0, n) : '')
-const isScore = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 5
-const isMonth = (m: unknown): m is string => typeof m === 'string' && /^\d{4}-\d{2}-01$/.test(m)
 
 function parseRequest(body: unknown): CoachRequest | string {
   const b = body as Partial<CoachRequest> | null
@@ -226,9 +123,7 @@ function parseRequest(body: unknown): CoachRequest | string {
 
 /** Never trust the model's shape: keep known checks, fill gaps, and derive the verdict ourselves. */
 function normalise(raw: string, p: Provider): CoachResult {
-  const json = raw.match(/\{[\s\S]*\}/)?.[0]
-  if (!json) throw new Error('The AI returned no JSON.')
-  const out = JSON.parse(json) as { summary?: unknown; checks?: unknown; suggested_comment?: unknown }
+  const out = extractJson(raw) as { summary?: unknown; checks?: unknown; suggested_comment?: unknown }
   const given = Array.isArray(out.checks) ? (out.checks as Partial<CoachCheck>[]) : []
 
   const checks: CoachCheck[] = CHECK_TYPES.map((type) => {
@@ -252,9 +147,6 @@ function normalise(raw: string, p: Provider): CoachResult {
   }
 }
 
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
-
 // ------------------------------------------------------------------ handlers
 
 /** Lets the UI know whether the coach is switched on. */
@@ -267,12 +159,8 @@ export async function POST(request: Request): Promise<Response> {
   const p = provider()
   if (!p) return json({ error: 'AI coach is not configured. Set GROQ_API_KEY or GEMINI_API_KEY.' }, 503)
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return json({ error: 'Body must be JSON.' }, 400)
-  }
+  const body = await readJson(request)
+  if (body === undefined) return json({ error: 'Body must be JSON.' }, 400)
   const parsed = parseRequest(body)
   if (typeof parsed === 'string') return json({ error: parsed }, 400)
 
@@ -280,13 +168,6 @@ export async function POST(request: Request): Promise<Response> {
     const raw = await complete(p, SYSTEM_PROMPT, userPrompt(parsed))
     return json(normalise(raw, p))
   } catch (e) {
-    if (e instanceof ProviderError) {
-      console.error('[review-coach]', e.detail)
-      return json({ error: e.message }, 502)
-    }
-    const message = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
-    console.error('[review-coach]', message)
-    const timedOut = /timeout|abort/i.test(message)
-    return json({ error: timedOut ? 'The AI took too long to answer.' : 'The AI reply could not be read.' }, 502)
+    return aiError(e, 'review-coach')
   }
 }

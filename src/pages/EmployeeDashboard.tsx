@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { GrowthSummaryCard } from '../components/GrowthSummaryCard.tsx'
 import { Sparkline, TrendChart } from '../components/TrendChart.tsx'
 import { AppHeader, Card, Delta, DimensionScores, SCORE_HINTS, ScorePill } from '../components/ui.tsx'
 import { listReviews } from '../lib/reviews.ts'
@@ -107,6 +108,9 @@ export default function EmployeeDashboard() {
                 </Card>
               ))}
             </div>
+
+            {/* ------------------------------------------ AI growth summary (needs a pattern: 2+ reviews) */}
+            {reviews.length >= 2 && <GrowthSummaryCard employee={user!} reviews={reviews} />}
 
             {/* ------------------------------------------ trend */}
             {reviews.length >= 2 && (

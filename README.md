@@ -15,8 +15,11 @@ Crystal Group wanted a simple internal tool to run **monthly performance check-i
 - An **employee** signs in and sees a **timeline** of their own scores and feedback, so they can follow
   their progress month by month.
 
-On top of this we added an **AI Review Coach**. When a review is submitted, the AI checks the written
-feedback, flags vague or unfair comments, and suggests a better version before it reaches the employee.
+On top of this we added two AI features:
+- **AI Review Coach (for the manager):** when a review is submitted, the AI checks the written feedback,
+  flags vague or unfair comments, and suggests a better version before it reaches the employee.
+- **AI Growth Summary (for the employee):** the AI reads all of an employee's reviews and explains the
+  pattern across the months: what's going well, and 1–2 areas to focus on next, each with a next step.
 
 | | |
 |---|---|
@@ -36,6 +39,7 @@ feedback, flags vague or unfair comments, and suggests a better version before i
 | **Review form** | Score buttons (1–5) with labels, a month picker and a comment box. Create, update and delete reviews | One review per employee per month, edited in place |
 | **AI Review Coach** | Checks the comment against the scores and past reviews, then suggests a rewrite | Employees get specific, fair feedback they can act on instead of "Good job." |
 | **Coach stats** | "AI coach checked N reviews, flagged X, and Y were improved" | Shows whether the AI is actually making reviews better |
+| **AI Growth Summary** | Reads every review an employee has had and writes the overall pattern, strengths and 1–2 focus areas with a next step | The employee sees the big picture that no single monthly review shows, and knows what to work on |
 | **Employee dashboard** | Latest score, change since last month, all-time average, a trend line for each score | The employee sees at a glance how they're doing |
 | **Progress chart** | Overall score over time, with a tooltip on hover or tap | Makes trends easy to spot |
 | **Feedback timeline** | Every past review with its scores and the manager's comment | A full history in one place |
@@ -175,28 +179,43 @@ with a small trend line.
 
 ![Employee dashboard](docs/screenshots/employee-dashboard.png)
 
-**2. Read your feedback.** Scroll down for the chart of your overall score (hover over or tap a point to
+**2. Read your AI growth summary.** Under your scores, the AI explains the pattern across all your
+reviews: an overall trend (**Improving**, **Steady**, **Declining** or **Mixed**), **what's going well**,
+and 1–2 things to **focus on next**, each with a concrete **next step**. Every point names the month it
+comes from, so you can check it against your timeline. It updates by itself when a new review arrives;
+the ↻ button writes it again.
+
+![AI growth summary](docs/screenshots/ai-growth-summary.png)
+
+**3. Read your feedback.** Scroll down for the chart of your overall score (hover over or tap a point to
 see that month) and the **timeline** of every review with your manager's comments.
 
 ![Employee timeline](docs/screenshots/employee-timeline.png)
 
 **On a phone:**
 
-<img src="docs/screenshots/mobile-employee.png" width="280" alt="Employee on mobile">
+| Your dashboard | Your growth summary |
+|---|---|
+| <img src="docs/screenshots/mobile-employee.png" width="280" alt="Employee on mobile"> | <img src="docs/screenshots/mobile-growth-summary.png" width="280" alt="Growth summary on mobile"> |
 
 **Score guide:** 1 = Poor · 2 = Below expectations · 3 = Meets expectations · 4 = Exceeds · 5 = Outstanding
 
 ---
 
-## 🤖 About the AI Review Coach
+## 🤖 About the AI features
 
-### Why we used AI here
+Both features run on the free Groq API through small serverless functions (`/api/review-coach` and
+`/api/growth-summary`). They share one module (`api/_llm.ts`) for the provider, retries and error handling.
+
+### 1. AI Review Coach (manager)
+
+#### Why we used AI here
 In performance reviews, the score is quick to give but the **comment is what actually helps the employee**,
 and it's usually where reviews fall short: "Good job", "Keep it up", or nothing about a low score.
 So we used AI **at the moment the manager writes feedback**, to improve what the employee receives.
 A chatbot or summary added on later wouldn't do that.
 
-### What it checks
+#### What it checks
 | Check | What it looks for |
 |---|---|
 | Matches the scores | Is a low score explained? Does the comment contradict a score? |
@@ -205,7 +224,7 @@ A chatbot or summary added on later wouldn't do that.
 | Follows up | Was an issue from an earlier month dropped without a mention? |
 | Respectful tone | Is the comment free of harsh, sarcastic or personal remarks? |
 
-### How we kept it safe and reliable
+#### How we kept it safe and reliable
 - **It never changes scores.** It only reviews the written feedback.
 - **It never makes up facts.** Anything only the manager knows becomes a `[blank]` to fill in, and the form
   won't submit until every blank is filled.
@@ -215,14 +234,47 @@ A chatbot or summary added on later wouldn't do that.
 - **We tested it on real cases**, such as vague praise, gibberish, a strong review and a dropped issue,
   and improved the prompt where it got things wrong.
 
+### 2. AI Growth Summary (employee)
+
+#### Why we used AI here
+A monthly review only describes one month. The employee's real question is *"Am I getting better, and what
+should I work on?"* Answering it means reading every review together, matching the scores to the comments,
+and noticing which issues were fixed and which keep coming back. That's slow to do by hand and a good fit
+for an AI.
+
+#### What it writes
+| Part | What it shows |
+|---|---|
+| Headline | One sentence describing the overall pattern |
+| Trend | Improving, Steady, Declining or Mixed |
+| What's going well | 1–2 strengths, each with the evidence and the month(s) |
+| Focus next | 1–2 areas, why they matter (with months), and a concrete next step |
+
+#### How we kept it safe and reliable
+- **The numbers are calculated by our code, not the AI.** The server works out the trend and each score's
+  change and gives them to the AI as facts, so it can't misread the scores.
+- **It only uses what the manager wrote.** Every point has to name the month it comes from. If a score
+  dropped and the comment doesn't say why, it says the reason wasn't explained and suggests asking the
+  manager, instead of guessing.
+- **It doesn't bring back fixed problems.** An issue that a later review says has improved counts as progress,
+  not a focus area.
+- **It's cached in the browser** against the employee's reviews, so it only calls the AI again when a review
+  is added, changed or deleted. Pages load instantly and the free plan's limit isn't wasted.
+- **It never gets in the way.** If the AI is off, the card is hidden. If the AI fails, the card shows the reason
+  with a **Try again** button, and the rest of the dashboard works as normal.
+- **We tested it on real employees**, including a strong performer, a teamwork issue the manager kept
+  raising, and a sudden drop with an unclear comment, and tightened the prompt where it guessed.
+
 ---
 
 ## 🗂️ Project structure
 
 ```
-api/review-coach.ts        AI coach backend (serverless function)
+api/review-coach.ts        AI review coach backend (serverless function)
+api/growth-summary.ts      AI growth summary backend (serverless function)
+api/_llm.ts                shared AI code: Groq / Gemini, retries, errors
 src/pages/                 Login, ManagerDashboard, EmployeeDashboard
-src/components/            ReviewForm (with the coach panel), TrendChart, shared UI
+src/components/            ReviewForm (with the coach panel), GrowthSummaryCard, TrendChart, shared UI
 src/lib/                   database access, AI client, users, sign-in state
 supabase/                  schema.sql, seed.sql, migrations/
 docs/screenshots/          images used in this README
@@ -244,10 +296,10 @@ the submitted text, and whether the rewrite was used).
 
 **Current limitations**
 - Logins are hardcoded for the demo. There's no real authentication, so the database is open to the app's public key.
-- The free Groq plan allows about 5 AI checks per minute.
+- The free Groq plan allows about 5 AI calls per minute (the growth summary is cached, so it rarely uses them).
 
 **With more time we would add**
 - **Real login** with Supabase Auth, and database rules so each employee can read only their own reviews.
-- **An AI growth summary for employees:** patterns across all their reviews and 1–2 areas to focus on.
+- **Save growth summaries in the database,** so they're shared across devices and the manager can see them too.
 - **Team insights for the manager:** who is trending down, and whose feedback has been thin.
 - **Automatic tests for the AI prompt,** so changing the prompt or model doesn't make results worse.
