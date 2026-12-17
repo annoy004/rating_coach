@@ -5,7 +5,7 @@ import type { Review, ReviewInput } from './types.ts'
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
-const supabase = url && anonKey ? createClient(url, anonKey) : null
+export const supabase = url && anonKey ? createClient(url, anonKey) : null
 
 /** True when no Supabase credentials are set: data lives in localStorage instead. */
 export const isDemoMode = supabase === null

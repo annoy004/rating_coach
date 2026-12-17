@@ -77,6 +77,10 @@ npm install
    | [`supabase/schema.sql`](supabase/schema.sql) | Creates the `reviews` table and its rules |
    | [`supabase/seed.sql`](supabase/seed.sql) | Adds 20 sample reviews (August–November 2026) |
    | [`supabase/migrations/002_ai_coach.sql`](supabase/migrations/002_ai_coach.sql) | Adds the columns that store the AI coach results |
+   | [`supabase/migrations/003_growth_summaries.sql`](supabase/migrations/003_growth_summaries.sql) | Creates the `growth_summaries` table that saves the AI growth summaries |
+
+   The two migration files are already included in `schema.sql`. Run them only if your database was created
+   before they existed. They're safe to run again.
 
 4. Go to **Project Settings → API Keys** and copy:
    - the **Project URL**
@@ -182,8 +186,8 @@ with a small trend line.
 **2. Read your AI growth summary.** Under your scores, the AI explains the pattern across all your
 reviews: an overall trend (**Improving**, **Steady**, **Declining** or **Mixed**), **what's going well**,
 and 1–2 things to **focus on next**, each with a concrete **next step**. Every point names the month it
-comes from, so you can check it against your timeline. It updates by itself when a new review arrives;
-the ↻ button writes it again.
+comes from, so you can check it against your timeline. It's saved, so it looks the same on every device, and it
+updates by itself when a new review arrives. The ↻ button writes it again.
 
 ![AI growth summary](docs/screenshots/ai-growth-summary.png)
 
@@ -258,8 +262,10 @@ for an AI.
   manager, instead of guessing.
 - **It doesn't bring back fixed problems.** An issue that a later review says has improved counts as progress,
   not a focus area.
-- **It's cached in the browser** against the employee's reviews, so it only calls the AI again when a review
-  is added, changed or deleted. Pages load instantly and the free plan's limit isn't wasted.
+- **It's saved in the database.** Each summary is stored in Supabase (`growth_summaries`) together with a
+  signature of the reviews it was written from. Every device shows the same summary, it survives clearing
+  the browser, and the AI is only called again when a review is added, changed or deleted. Older summaries
+  are kept as history.
 - **It never gets in the way.** If the AI is off, the card is hidden. If the AI fails, the card shows the reason
   with a **Try again** button, and the rest of the dashboard works as normal.
 - **We tested it on real employees**, including a strong performer, a teamwork issue the manager kept
@@ -280,9 +286,12 @@ supabase/                  schema.sql, seed.sql, migrations/
 docs/screenshots/          images used in this README
 ```
 
-**Database table `reviews`:** one row per employee per month. It holds three scores (each 1–5, checked by the
-database), the comment, the manager's ID, and the AI coach's result (verdict on the first draft, verdict on
-the submitted text, and whether the rewrite was used).
+**Database tables**
+- **`reviews`:** one row per employee per month. It holds three scores (each 1–5, checked by the database),
+  the comment, the manager's ID, and the AI coach's result (verdict on the first draft, verdict on the
+  submitted text, and whether the rewrite was used).
+- **`growth_summaries`:** the AI growth summaries. There's one row per employee per set of reviews, so a new or
+  edited review gets a fresh summary and the older ones stay as history.
 
 | Command | What it does |
 |---|---|
@@ -296,10 +305,9 @@ the submitted text, and whether the rewrite was used).
 
 **Current limitations**
 - Logins are hardcoded for the demo. There's no real authentication, so the database is open to the app's public key.
-- The free Groq plan allows about 5 AI calls per minute (the growth summary is cached, so it rarely uses them).
+- The free Groq plan allows about 5 AI calls per minute. Growth summaries are saved, so the AI only runs when reviews change.
 
 **With more time we would add**
 - **Real login** with Supabase Auth, and database rules so each employee can read only their own reviews.
-- **Save growth summaries in the database,** so they're shared across devices and the manager can see them too.
 - **Team insights for the manager:** who is trending down, and whose feedback has been thin.
 - **Automatic tests for the AI prompt,** so changing the prompt or model doesn't make results worse.
