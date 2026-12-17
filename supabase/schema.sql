@@ -10,6 +10,10 @@ create table if not exists public.reviews (
   attendance      smallint not null check (attendance between 1 and 5),
   teamwork        smallint not null check (teamwork between 1 and 5),
   comment         text not null check (length(trim(comment)) > 0),
+  -- AI review coach outcome (see migrations/002_ai_coach.sql)
+  ai_first_verdict   text check (ai_first_verdict in ('ready', 'needs_work')),
+  ai_final_verdict   text check (ai_final_verdict in ('ready', 'needs_work')),
+  ai_suggestion_used boolean not null default false,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   -- one review per employee per month

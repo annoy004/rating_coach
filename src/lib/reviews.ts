@@ -32,11 +32,20 @@ export async function listReviews(employeeId?: string): Promise<Review[]> {
 export async function saveReview(input: ReviewInput): Promise<Review> {
   const now = new Date().toISOString()
   if (supabase) {
-    const { data, error } = await supabase
-      .from(TABLE)
-      .upsert({ ...input, updated_at: now }, { onConflict: 'employee_id,review_month' })
-      .select()
-      .single()
+    const upsert = (row: Partial<ReviewInput>) =>
+      supabase!
+        .from(TABLE)
+        .upsert({ ...row, updated_at: now }, { onConflict: 'employee_id,review_month' })
+        .select()
+        .single()
+    let { data, error } = await upsert(input)
+    // The AI columns come from supabase/migrations/002_ai_coach.sql. If that hasn't been run yet,
+    // save the review without them rather than failing.
+    if (error && /ai_(first_verdict|final_verdict|suggestion_used)/.test(error.message)) {
+      console.warn('Run supabase/migrations/002_ai_coach.sql to store AI coach results.', error.message)
+      const { ai_first_verdict: _a, ai_final_verdict: _b, ai_suggestion_used: _c, ...rest } = input
+      ;({ data, error } = await upsert(rest))
+    }
     if (error) throw new Error(error.message)
     return data as Review
   }

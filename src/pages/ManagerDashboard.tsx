@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   IconCalendar,
   IconCheck,
@@ -7,21 +7,17 @@ import {
   IconChevronRight,
   IconPencil,
   IconSearch,
+  IconSparkle,
   IconTrash,
   IconX,
 } from '../components/icons.tsx'
-import { AppHeader, Avatar, Card, DimensionScores, ScoreInput, ScorePill } from '../components/ui.tsx'
-import { deleteReview, listReviews, saveReview } from '../lib/reviews.ts'
+import { ReviewForm } from '../components/ReviewForm.tsx'
+import { AppHeader, Avatar, Card, DimensionScores, ScorePill } from '../components/ui.tsx'
+import { getCoachStatus } from '../lib/coach.ts'
+import { deleteReview, listReviews } from '../lib/reviews.ts'
 import { useSession } from '../lib/session.tsx'
-import {
-  currentMonthValue,
-  DIMENSIONS,
-  formatMonth,
-  overallScore,
-  type DimensionKey,
-  type Review,
-} from '../lib/types.ts'
-import { EMPLOYEES, type User } from '../lib/users.ts'
+import { currentMonthValue, formatMonth, overallScore, type Review } from '../lib/types.ts'
+import { EMPLOYEES } from '../lib/users.ts'
 
 type Filter = 'all' | 'todo' | 'done'
 
@@ -34,6 +30,11 @@ export default function ManagerDashboard() {
   const [month, setMonth] = useState(currentMonthValue())
   const [sheetOpen, setSheetOpen] = useState(false)
   const formRef = useRef<HTMLDivElement>(null)
+  const [coachEnabled, setCoachEnabled] = useState(false)
+
+  useEffect(() => {
+    getCoachStatus().then((s) => setCoachEnabled(s.configured))
+  }, [])
 
   useEffect(() => {
     listReviews()
@@ -53,6 +54,12 @@ export default function ManagerDashboard() {
   const doneIds = new Set(
     EMPLOYEES.filter((e) => byEmployee.get(e.id)?.some((r) => r.review_month === thisMonth)).map((e) => e.id),
   )
+
+  // AI coach impact: of the drafts the coach flagged, how many were improved before sending?
+  const coachChecked = reviews.filter((r) => r.ai_first_verdict)
+  const coachFlagged = coachChecked.filter((r) => r.ai_first_verdict === 'needs_work')
+  const coachImproved = coachFlagged.filter((r) => r.ai_final_verdict === 'ready')
+  const coachStats = { checked: coachChecked.length, flagged: coachFlagged.length, improved: coachImproved.length }
 
   const index = EMPLOYEES.findIndex((e) => e.id === selectedId)
   const selected = EMPLOYEES[index]
@@ -80,7 +87,14 @@ export default function ManagerDashboard() {
   }
 
   const teamPanel = (
-    <TeamPanel byEmployee={byEmployee} doneIds={doneIds} selectedId={selectedId} onSelect={select} thisMonth={thisMonth} />
+    <TeamPanel
+      byEmployee={byEmployee}
+      doneIds={doneIds}
+      selectedId={selectedId}
+      onSelect={select}
+      thisMonth={thisMonth}
+      coachStats={coachStats}
+    />
   )
 
   return (
@@ -161,6 +175,8 @@ export default function ManagerDashboard() {
               month={month}
               onMonthChange={setMonth}
               existing={existing}
+              history={history}
+              coachEnabled={coachEnabled}
               onSaved={upsertLocal}
             />
           </div>
@@ -226,12 +242,14 @@ function TeamPanel({
   selectedId,
   onSelect,
   thisMonth,
+  coachStats,
 }: {
   byEmployee: Map<string, Review[]>
   doneIds: Set<string>
   selectedId: string
   onSelect: (id: string) => void
   thisMonth: string
+  coachStats: { checked: number; flagged: number; improved: number }
 }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -257,6 +275,21 @@ function TeamPanel({
           <span className="text-base font-normal text-slate-500"> / {EMPLOYEES.length} reviewed</span>
         </div>
         <ProgressBar value={doneIds.size / EMPLOYEES.length} className="mt-2" />
+        {coachStats.checked > 0 && (
+          <p className="mt-3 flex items-start gap-1.5 border-t border-slate-100 pt-3 text-xs text-slate-600">
+            <IconSparkle width={14} height={14} className="mt-px shrink-0 text-violet-600" />
+            <span>
+              AI coach checked {coachStats.checked} review{coachStats.checked === 1 ? '' : 's'}
+              {coachStats.flagged > 0 && (
+                <>
+                  , flagged {coachStats.flagged}, and {coachStats.improved} {coachStats.improved === 1 ? 'was' : 'were'} improved
+                  before sending
+                </>
+              )}
+              .
+            </span>
+          </p>
+        )}
       </Card>
 
       <div className="relative">
@@ -396,146 +429,6 @@ function HistoryItem({
       <p className="mt-3 text-sm leading-relaxed text-slate-700">{r.comment}</p>
       {error && <p className="mt-2 text-xs text-rose-600">Couldn't delete: {error}</p>}
     </li>
-  )
-}
-
-// ------------------------------------------------------------------ form
-
-type Scores = Record<DimensionKey, number>
-
-function ReviewForm({
-  employee,
-  managerId,
-  month,
-  onMonthChange,
-  existing,
-  onSaved,
-}: {
-  employee: User
-  managerId: string
-  month: string
-  onMonthChange: (m: string) => void
-  existing?: Review
-  onSaved: (r: Review) => void
-}) {
-  const [scores, setScores] = useState<Scores>({
-    output_quality: existing?.output_quality ?? 0,
-    attendance: existing?.attendance ?? 0,
-    teamwork: existing?.teamwork ?? 0,
-  })
-  const [comment, setComment] = useState(existing?.comment ?? '')
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
-  const [error, setError] = useState('')
-
-  const missing = DIMENSIONS.filter((d) => !scores[d.key]).map((d) => d.label)
-  const canSubmit = missing.length === 0 && comment.trim().length > 0 && status !== 'saving'
-  const firstName = employee.name.split(' ')[0]
-  const touched = () => {
-    setStatus('idle')
-    setError('')
-  }
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!canSubmit) return
-    setStatus('saving')
-    setError('')
-    try {
-      const saved = await saveReview({
-        employee_id: employee.id,
-        manager_id: managerId,
-        review_month: `${month}-01`,
-        ...scores,
-        comment: comment.trim(),
-      })
-      onSaved(saved)
-      setStatus('saved')
-    } catch (err) {
-      setError((err as Error).message)
-      setStatus('idle')
-    }
-  }
-
-  return (
-    <Card>
-      <form onSubmit={submit}>
-        <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
-          <div className="min-w-0">
-            <h2 className="font-semibold">{existing ? 'Update review' : 'New review'}</h2>
-            <p className="mt-0.5 text-sm text-slate-500">
-              {existing
-                ? `${firstName} already has a review for ${formatMonth(`${month}-01`)}. Saving updates it.`
-                : `Score ${firstName} from 1 to 5 and add your feedback.`}
-            </p>
-          </div>
-          <label className="block shrink-0 text-sm">
-            <span className="mb-1 block text-xs font-medium text-slate-500">Month</span>
-            <input
-              type="month"
-              value={month}
-              max={currentMonthValue()}
-              onChange={(e) => e.target.value && onMonthChange(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100 sm:w-auto"
-            />
-          </label>
-        </div>
-
-        <div className="space-y-5 p-4 sm:p-5">
-          <div className="grid gap-4 md:grid-cols-3">
-            {DIMENSIONS.map((d) => (
-              <ScoreInput
-                key={d.key}
-                label={d.label}
-                value={scores[d.key]}
-                onChange={(n) => {
-                  setScores((s) => ({ ...s, [d.key]: n }))
-                  touched()
-                }}
-              />
-            ))}
-          </div>
-
-          <label className="block">
-            <span className="mb-1.5 flex items-baseline justify-between text-sm font-medium">
-              Comment
-              <span className="text-xs font-normal tabular-nums text-slate-400">{comment.trim().length} characters</span>
-            </span>
-            <textarea
-              value={comment}
-              onChange={(e) => {
-                setComment(e.target.value)
-                touched()
-              }}
-              rows={4}
-              placeholder={`What went well for ${firstName} this month, and what should they focus on next?`}
-              className="w-full resize-y rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100"
-            />
-          </label>
-        </div>
-
-        <div className="flex flex-col-reverse gap-3 rounded-b-2xl border-t border-slate-100 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div className="text-sm" aria-live="polite">
-            {status === 'saved' && (
-              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-                <IconCheck width={16} height={16} /> Review saved
-              </span>
-            )}
-            {error && <span className="text-rose-600">Couldn't save: {error}</span>}
-            {status === 'idle' && !error && (missing.length > 0 || !comment.trim()) && (
-              <span className="text-xs text-slate-500">
-                {missing.length > 0 ? `Still to score: ${missing.join(', ')}` : 'Add a comment to submit'}
-              </span>
-            )}
-          </div>
-          <button
-            disabled={!canSubmit}
-            className="w-full rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-4 focus:ring-brand-200 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none sm:w-auto"
-          >
-            {status === 'saving' ? 'Saving…' : existing ? 'Update review' : 'Submit review'}
-          </button>
-        </div>
-      </form>
-    </Card>
   )
 }
 

@@ -15,7 +15,13 @@ export interface ReviewInput {
   attendance: number
   teamwork: number
   comment: string
+  /** AI review coach outcome: verdict on the first draft, on the submitted text, and whether its rewrite was used. */
+  ai_first_verdict?: CoachVerdict | null
+  ai_final_verdict?: CoachVerdict | null
+  ai_suggestion_used?: boolean
 }
+
+export type CoachVerdict = 'ready' | 'needs_work'
 
 export interface Review extends ReviewInput {
   id: string
