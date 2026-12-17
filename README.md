@@ -2,6 +2,10 @@
 
 **A monthly performance check-in tool for a team of 20 employees, with an AI coach that helps managers write better feedback.**
 
+### 🔗 Live demo: **[rating-coach.vercel.app](https://rating-coach.vercel.app/)**
+
+Sign in as **`manager`** or as an employee such as **`diya`**. The password is **`crystal123`** for every account.
+
 ![Manager dashboard](docs/screenshots/manager-dashboard.png)
 
 ---
