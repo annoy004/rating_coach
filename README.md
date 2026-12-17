@@ -21,6 +21,9 @@ On top of this we added two AI features:
 - **AI Growth Summary (for the employee):** the AI reads all of an employee's reviews and explains the
   pattern across the months: what's going well, and 1–2 areas to focus on next, each with a next step.
 
+The manager also gets **Team insights**: one screen showing who is **trending down** and whose written
+**feedback has been thin**, with a one-click link to fix each one.
+
 | | |
 |---|---|
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS |
@@ -38,6 +41,7 @@ On top of this we added two AI features:
 | **Manager dashboard** | Team list with search, **To do / Done** filters, progress for the month and ← → navigation | The manager can see who's left and work through the team quickly |
 | **Review form** | Score buttons (1–5) with labels, a month picker and a comment box. Create, update and delete reviews | One review per employee per month, edited in place |
 | **AI Review Coach** | Checks the comment against the scores and past reviews, then suggests a rewrite | Employees get specific, fair feedback they can act on instead of "Good job." |
+| **Team insights** | Lists who is trending down (with exactly which scores fell) and whose recent feedback was too thin, each with a one-click **Improve** | The manager spots problems early and fixes weak reviews without checking 20 people one by one |
 | **Coach stats** | "AI coach checked N reviews, flagged X, and Y were improved" | Shows whether the AI is actually making reviews better |
 | **AI Growth Summary** | Reads every review an employee has had and writes the overall pattern, strengths and 1–2 focus areas with a next step | The employee sees the big picture that no single monthly review shows, and knows what to work on |
 | **Employee dashboard** | Latest score, change since last month, all-time average, a trend line for each score | The employee sees at a glance how they're doing |
@@ -167,11 +171,23 @@ wasn't followed up:
 **4. Move on.** Use the **← →** buttons to go to the next employee. To change an old review, click the ✏️ pencil icon on it
 in the history. To delete one, click the 🗑 bin icon and confirm.
 
+**5. Check Team insights.** Click the **Team insights** tab at the top. The red number shows how many
+people need a look.
+
+- **Trending down** lists anyone whose overall score fell by 0.5 or more since their last review, who had a
+  single score fall by 2 or more, or whose overall score slipped three reviews in a row. Each person shows
+  exactly what dropped (e.g. *Output Quality 5 → 1*) and a small trend line. Click the row to open them.
+- **Thin feedback** lists recent reviews whose comment is under 8 words, was flagged by the AI coach and
+  sent anyway, or gives a low score with little explanation. Click **Improve** to open that exact review
+  in the form, rewrite it, and save. The flag disappears straight away.
+
+![Team insights](docs/screenshots/team-insights.png)
+
 **On a phone:** tap **Team** to open the employee list from the bottom of the screen.
 
-| Review form on a phone | Choosing an employee |
-|---|---|
-| <img src="docs/screenshots/mobile-manager.png" width="280" alt="Manager on mobile"> | <img src="docs/screenshots/mobile-team-sheet.png" width="280" alt="Team list on mobile"> |
+| Review form on a phone | Choosing an employee | Team insights |
+|---|---|---|
+| <img src="docs/screenshots/mobile-manager.png" width="260" alt="Manager on mobile"> | <img src="docs/screenshots/mobile-team-sheet.png" width="260" alt="Team list on mobile"> | <img src="docs/screenshots/mobile-team-insights.png" width="260" alt="Team insights on mobile"> |
 
 ---
 
@@ -271,6 +287,13 @@ for an AI.
 - **We tested it on real employees**, including a strong performer, a teamwork issue the manager kept
   raising, and a sudden drop with an unclear comment, and tightened the prompt where it guessed.
 
+### Why Team insights uses rules, not AI
+"Aarav is trending down" is something a manager acts on, so it has to be **exact and explainable**. Team
+insights uses clear rules on the saved scores and comments, and every flag says exactly which number
+changed or what was missing. An AI could word it differently each time, or make a mistake about the
+numbers. The AI still helps: a review the AI coach flagged but that was sent anyway counts as thin feedback.
+The rules and their limits are all in `src/lib/insights.ts`, so they are easy to read and adjust.
+
 ---
 
 ## 🗂️ Project structure
@@ -280,8 +303,8 @@ api/review-coach.ts        AI review coach backend (serverless function)
 api/growth-summary.ts      AI growth summary backend (serverless function)
 api/_llm.ts                shared AI code: Groq / Gemini, retries, errors
 src/pages/                 Login, ManagerDashboard, EmployeeDashboard
-src/components/            ReviewForm (with the coach panel), GrowthSummaryCard, TrendChart, shared UI
-src/lib/                   database access, AI client, users, sign-in state
+src/components/            ReviewForm (with the coach panel), GrowthSummaryCard, TeamInsights, TrendChart, shared UI
+src/lib/                   database access, AI clients, team insight rules, users, sign-in state
 supabase/                  schema.sql, seed.sql, migrations/
 docs/screenshots/          images used in this README
 ```
@@ -307,5 +330,4 @@ docs/screenshots/          images used in this README
 - The free Groq plan allows about 5 AI calls per minute. Growth summaries are saved, so the AI only runs when reviews change.
 
 **With more time we would add**
-- **Team insights for the manager:** who is trending down, and whose feedback has been thin.
 - **Automatic tests for the AI prompt,** so changing the prompt or model doesn't make results worse.

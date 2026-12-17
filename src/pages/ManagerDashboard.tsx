@@ -12,14 +12,17 @@ import {
   IconX,
 } from '../components/icons.tsx'
 import { ReviewForm } from '../components/ReviewForm.tsx'
+import { InsightsBadge, TeamInsights } from '../components/TeamInsights.tsx'
 import { AppHeader, Avatar, Card, DimensionScores, ScorePill } from '../components/ui.tsx'
 import { getCoachStatus } from '../lib/coach.ts'
+import { teamInsights } from '../lib/insights.ts'
 import { deleteReview, listReviews } from '../lib/reviews.ts'
 import { useSession } from '../lib/session.tsx'
 import { currentMonthValue, formatMonth, overallScore, type Review } from '../lib/types.ts'
 import { EMPLOYEES } from '../lib/users.ts'
 
 type Filter = 'all' | 'todo' | 'done'
+type View = 'reviews' | 'insights'
 
 export default function ManagerDashboard() {
   const { user: manager } = useSession()
@@ -31,6 +34,7 @@ export default function ManagerDashboard() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const formRef = useRef<HTMLDivElement>(null)
   const [coachEnabled, setCoachEnabled] = useState(false)
+  const [view, setView] = useState<View>('reviews')
 
   useEffect(() => {
     getCoachStatus().then((s) => setCoachEnabled(s.configured))
@@ -49,6 +53,9 @@ export default function ManagerDashboard() {
     for (const list of map.values()) list.sort((a, b) => b.review_month.localeCompare(a.review_month))
     return map
   }, [reviews])
+
+  const insights = useMemo(() => teamInsights(byEmployee), [byEmployee])
+  const flaggedCount = new Set([...insights.down, ...insights.thin].map((x) => x.employeeId)).size
 
   const thisMonth = `${currentMonthValue()}-01`
   const doneIds = new Set(
@@ -70,7 +77,14 @@ export default function ManagerDashboard() {
     setSelectedId(id)
     setMonth(currentMonthValue())
     setSheetOpen(false)
+    setView('reviews')
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  /** From an insight: open the employee, and the review to improve if there is one. */
+  const openFromInsight = (id: string, reviewMonth?: string) => {
+    select(id)
+    if (reviewMonth) setMonth(reviewMonth.slice(0, 7))
   }
   const step = (dir: 1 | -1) => select(EMPLOYEES[(index + dir + EMPLOYEES.length) % EMPLOYEES.length].id)
 
@@ -108,107 +122,147 @@ export default function ManagerDashboard() {
         </aside>
 
         <section className="min-w-0 space-y-4 sm:space-y-6">
-          {/* -------------------------------------- team picker: phones & tablets */}
-          <button
-            onClick={() => setSheetOpen(true)}
-            className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm lg:hidden"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                {formatMonth(thisMonth)}
-              </div>
-              <div className="text-sm font-semibold">
-                {doneIds.size} of {EMPLOYEES.length} reviewed
-              </div>
-              <ProgressBar value={doneIds.size / EMPLOYEES.length} className="mt-1.5" />
-            </div>
-            <span className="flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700">
-              Team <IconChevronDown width={16} height={16} />
-            </span>
-          </button>
-
-          {loadError && (
-            <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">Couldn't load reviews: {loadError}</p>
-          )}
-
-          {/* -------------------------------------- employee header */}
-          <Card className="p-4 sm:p-5">
-            <div className="flex items-center gap-3 sm:gap-4">
-              <Avatar id={selected.id} name={selected.name} size="lg" />
-              <div className="min-w-0 flex-1">
-                <h1 className="truncate text-lg font-semibold sm:text-xl">{selected.name}</h1>
-                <p className="truncate text-sm text-slate-500">{selected.title}</p>
-              </div>
-              <div className="flex shrink-0 gap-1">
-                <IconButton label="Previous employee" onClick={() => step(-1)}>
-                  <IconChevronLeft />
-                </IconButton>
-                <IconButton label="Next employee" onClick={() => step(1)}>
-                  <IconChevronRight />
-                </IconButton>
-              </div>
-            </div>
-            <dl className="mt-4 grid grid-cols-3 divide-x divide-slate-100 rounded-xl bg-slate-50 py-3 text-center">
-              <Stat label="Latest">
-                {history[0] ? <ScorePill score={overallScore(history[0])} /> : <span className="text-slate-400">–</span>}
-              </Stat>
-              <Stat label="Reviews">{history.length}</Stat>
-              <Stat label="This month">
-                {doneIds.has(selected.id) ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-700">
-                    <IconCheck width={16} height={16} /> Done
-                  </span>
-                ) : (
-                  <span className="text-amber-700">To do</span>
-                )}
-              </Stat>
-            </dl>
-          </Card>
-
-          {/* -------------------------------------- form */}
-          <div ref={formRef} className="scroll-mt-20">
-            <ReviewForm
-              // Remount (and re-prefill) when the employee or month changes, or once reviews finish loading.
-              key={`${selectedId}:${month}:${loading ? 'loading' : 'ready'}`}
-              employee={selected}
-              managerId={manager!.id}
-              month={month}
-              onMonthChange={setMonth}
-              existing={existing}
-              history={history}
-              coachEnabled={coachEnabled}
-              onSaved={upsertLocal}
-            />
+          {/* -------------------------------------- view switch */}
+          <div role="tablist" aria-label="View" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1 text-sm font-medium">
+            {(
+              [
+                ['reviews', 'Reviews', null],
+                ['insights', 'Team insights', <InsightsBadge key="b" count={flaggedCount} />],
+              ] as const
+            ).map(([key, label, badge]) => (
+              <button
+                key={key}
+                role="tab"
+                aria-selected={view === key}
+                onClick={() => {
+                  setView(key)
+                  window.scrollTo({ top: 0 })
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
+                  view === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label} {badge}
+              </button>
+            ))}
           </div>
 
-          {/* -------------------------------------- history */}
-          <div>
-            <h2 className="mb-3 flex items-baseline gap-2 text-sm font-semibold text-slate-700">
-              Review history
-              {history.length > 0 && <span className="font-normal text-slate-400">{history.length}</span>}
-            </h2>
-            {loading ? (
+          {view === 'insights' ? (
+            loading ? (
               <Card className="p-6 text-sm text-slate-500">Loading…</Card>
-            ) : history.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-                No reviews yet for {selected.name.split(' ')[0]}.
-              </div>
             ) : (
-              <Card>
-                <ul className="divide-y divide-slate-100">
-                  {history.map((r) => (
-                    <HistoryItem
-                      key={r.id}
-                      review={r}
-                      editing={r.review_month === `${month}-01`}
-                      onEdit={() => edit(r)}
-                      onDelete={() => remove(r)}
-                    />
-                  ))}
-                </ul>
+              <TeamInsights
+                down={insights.down}
+                thin={insights.thin}
+                reviewedCount={byEmployee.size}
+                onOpen={openFromInsight}
+              />
+            )
+          ) : (
+            <>
+              {/* -------------------------------------- team picker: phones & tablets */}
+              <button
+                onClick={() => setSheetOpen(true)}
+                className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm lg:hidden"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    {formatMonth(thisMonth)}
+                  </div>
+                  <div className="text-sm font-semibold">
+                    {doneIds.size} of {EMPLOYEES.length} reviewed
+                  </div>
+                  <ProgressBar value={doneIds.size / EMPLOYEES.length} className="mt-1.5" />
+                </div>
+                <span className="flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700">
+                  Team <IconChevronDown width={16} height={16} />
+                </span>
+              </button>
+
+              {loadError && (
+                <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">Couldn't load reviews: {loadError}</p>
+              )}
+
+              {/* -------------------------------------- employee header */}
+              <Card className="p-4 sm:p-5">
+                <div className="flex items-center gap-3 sm:gap-4">
+                  <Avatar id={selected.id} name={selected.name} size="lg" />
+                  <div className="min-w-0 flex-1">
+                    <h1 className="truncate text-lg font-semibold sm:text-xl">{selected.name}</h1>
+                    <p className="truncate text-sm text-slate-500">{selected.title}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <IconButton label="Previous employee" onClick={() => step(-1)}>
+                      <IconChevronLeft />
+                    </IconButton>
+                    <IconButton label="Next employee" onClick={() => step(1)}>
+                      <IconChevronRight />
+                    </IconButton>
+                  </div>
+                </div>
+                <dl className="mt-4 grid grid-cols-3 divide-x divide-slate-100 rounded-xl bg-slate-50 py-3 text-center">
+                  <Stat label="Latest">
+                    {history[0] ? <ScorePill score={overallScore(history[0])} /> : <span className="text-slate-400">–</span>}
+                  </Stat>
+                  <Stat label="Reviews">{history.length}</Stat>
+                  <Stat label="This month">
+                    {doneIds.has(selected.id) ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-700">
+                        <IconCheck width={16} height={16} /> Done
+                      </span>
+                    ) : (
+                      <span className="text-amber-700">To do</span>
+                    )}
+                  </Stat>
+                </dl>
               </Card>
-            )}
-          </div>
+
+              {/* -------------------------------------- form */}
+              <div ref={formRef} className="scroll-mt-20">
+                <ReviewForm
+                  // Remount (and re-prefill) when the employee or month changes, or once reviews finish loading.
+                  key={`${selectedId}:${month}:${loading ? 'loading' : 'ready'}`}
+                  employee={selected}
+                  managerId={manager!.id}
+                  month={month}
+                  onMonthChange={setMonth}
+                  existing={existing}
+                  history={history}
+                  coachEnabled={coachEnabled}
+                  onSaved={upsertLocal}
+                />
+              </div>
+
+              {/* -------------------------------------- history */}
+              <div>
+                <h2 className="mb-3 flex items-baseline gap-2 text-sm font-semibold text-slate-700">
+                  Review history
+                  {history.length > 0 && <span className="font-normal text-slate-400">{history.length}</span>}
+                </h2>
+                {loading ? (
+                  <Card className="p-6 text-sm text-slate-500">Loading…</Card>
+                ) : history.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                    No reviews yet for {selected.name.split(' ')[0]}.
+                  </div>
+                ) : (
+                  <Card>
+                    <ul className="divide-y divide-slate-100">
+                      {history.map((r) => (
+                        <HistoryItem
+                          key={r.id}
+                          review={r}
+                          editing={r.review_month === `${month}-01`}
+                          onEdit={() => edit(r)}
+                          onDelete={() => remove(r)}
+                        />
+                      ))}
+                    </ul>
+                  </Card>
+                )}
+              </div>
+            </>
+          )}
         </section>
       </main>
 
